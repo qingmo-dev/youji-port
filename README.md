@@ -1,4 +1,4 @@
-# 游迹 · 免编译改造包（WanderTrace Port）
+# 游迹 · 免编译改造包（youji-port）
 
 在 [WanderTrace](https://github.com/zsnmsl/WanderTrace) 之上做的一整套增强，可直接打补丁到已有 APK，
 **不需要重新编译整个 App**。
