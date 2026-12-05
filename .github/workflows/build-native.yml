@@ -1,0 +1,48 @@
+name: build-native
+
+# 用途：在云端编译 libwander_native.so（位置/步频增强版）
+# 触发：仓库 Actions 页面点 "Run workflow"，或 push 到 main 自动跑
+# 产物：Artifacts 里的 libwander_native（解压得到 arm64-v8a/libwander_native.so）
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android NDK r27d
+        run: |
+          yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --install "ndk;27.0.12077973" > /dev/null
+          echo "ANDROID_NDK=${ANDROID_HOME}/ndk/27.0.12077973" >> $GITHUB_ENV
+
+      - name: Configure CMake
+        run: |
+          cmake -S native -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=27 \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK/build/cmake/android.toolchain.cmake
+
+      - name: Build
+        run: cmake --build build -j --target wander_native
+
+      - name: Collect
+        run: |
+          mkdir -p out/arm64-v8a
+          find build -name 'libwander_native.so' -exec cp {} out/arm64-v8a/ \;
+          ls -la out/arm64-v8a/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libwander_native
+          path: out/arm64-v8a/libwander_native.so
