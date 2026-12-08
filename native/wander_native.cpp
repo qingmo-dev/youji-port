@@ -480,7 +480,7 @@ static std::string tick(bool active, double target, int64_t session, int64_t now
                         if (entry.second == 18) { stepHandle = entry.first; stepType = 18; break; }
                 int accelHandle[4]; int accelType[4]; size_t accelCount = 0;
                 for (const auto& entry : channel.handles)
-                    if ((entry.second == 1 || entry.second == 10) && accelCount < 4) {
+                    if ((entry.second == 1 || entry.second == 10) && accelCount < 1) {
                         accelType[accelCount] = entry.second;
                         accelHandle[accelCount++] = entry.first;
                     }
@@ -491,7 +491,9 @@ static std::string tick(bool active, double target, int64_t session, int64_t now
                         && uidAllowed(channel.uid);
                 if (skipDelivery) stepHandle = -1;
                 if (!stepApp || !sendAccel) accelCount = 0;
-                const int kSamples = 5;
+                // 每步只合成 1 个加速度采样：客户端按「事件个数」计步时，
+                // 每步 N 个采样就是 N 倍步频（实测 3 handle x 5 采样 = 2700 步/分）。
+                const int kSamples = 1;
                 size_t perStep = (stepHandle >= 0 ? 1 : 0) + accelCount * kSamples;
                 if (perStep > 0) {
                     uint64_t keep = std::max<uint64_t>(1, wander::StepDelivery<Event>::capacity);
