@@ -491,6 +491,11 @@ static std::string tick(bool active, double target, int64_t session, int64_t now
                         && uidAllowed(channel.uid);
                 if (skipDelivery) stepHandle = -1;
                 if (!stepApp || !sendAccel) accelCount = 0;
+                // 不再投递的连接必须清空历史积压：它曾经是 primary 时入队的事件
+                // 在 primary 切走之后仍会被无条件 flush 出去，客户端会在十几秒内
+                // 一口气收到上千个事件，表现为步频瞬间飙到 2700+（实测 sel=0 的
+                // 连接一次 +1192 / +1387，而所有 sel=1 的连接都是 1.00x）。
+                if (stepHandle < 0 && accelCount == 0) channel.pending.clear();
                 // 每步只合成 1 个加速度采样：客户端按「事件个数」计步时，
                 // 每步 N 个采样就是 N 倍步频（实测 3 handle x 5 采样 = 2700 步/分）。
                 const int kSamples = 1;
