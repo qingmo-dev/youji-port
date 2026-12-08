@@ -409,23 +409,57 @@ static std::string tick(bool active, double target, int64_t session, int64_t now
     for (auto& [ident, ch] : channels)
         for (const auto& entry : ch.handles)
             if (entry.second == 19 || entry.second == 18) { stepUids.insert(ch.uid); break; }
-    std::map<uid_t, void*> primary;
+    // 计步(19/18) 与 加速度(1/10) 各自按 uid 只保留一条投递连接。
+    // 旧版只给计步做了去重，加速度对所有连接照发：同一 App 开了多条带 accel 的
+    // 连接时，每条都收到完整波形，用加速度积分计步的 App 会把份数当成步数倍数
+    // （实测出现过 1580 步/分 ≈ 8-9 倍）。分开选 primary 之后，App 仍然拿得到
+    // accel（不会退回「步频个位数」），但同一 uid 只喂一条，不再成倍。
+    auto hasStepHandle = [](const Channel& ch) {
+        for (const auto& entry : ch.handles)
+            if (entry.second == 19 || entry.second == 18) return true;
+        return false;
+    };
+    auto hasAccelHandle = [](const Channel& ch) {
+        for (const auto& entry : ch.handles)
+            if (entry.second == 1 || entry.second == 10) return true;
+        return false;
+    };
+    // 不用 lambda 捕获结构化绑定（C++17 不允许），两个分组各写一遍。
+    std::map<uid_t, void*> primaryStep, primaryAccel;
     for (auto& [ident, ch] : channels) {
-        if (ch.uid == 0) continue;
-        auto it = primary.find(ch.uid);
-        if (it == primary.end()) { primary[ch.uid] = ident; continue; }
-        const Channel& best = channels[it->second];
-        int mine = channelRank(ch), theirs = channelRank(best);
-        if (mine > theirs || (mine == theirs && ch.seq > best.seq))
-            primary[ch.uid] = ident;
+        if (hasStepHandle(ch)) {
+            auto it = primaryStep.find(ch.uid);
+            if (it == primaryStep.end()) primaryStep[ch.uid] = ident;
+            else {
+                const Channel& best = channels[it->second];
+                int mine = channelRank(ch), theirs = channelRank(best);
+                if (mine > theirs || (mine == theirs && ch.seq > best.seq))
+                    primaryStep[ch.uid] = ident;
+            }
+        }
+        if (hasAccelHandle(ch)) {
+            auto it = primaryAccel.find(ch.uid);
+            if (it == primaryAccel.end()) primaryAccel[ch.uid] = ident;
+            else {
+                const Channel& best = channels[it->second];
+                int mine = channelRank(ch), theirs = channelRank(best);
+                if (mine > theirs || (mine == theirs && ch.seq > best.seq))
+                    primaryAccel[ch.uid] = ident;
+            }
+        }
     }
     for (auto c = channels.begin(); c != channels.end();) {
         auto& channel = c->second;
-        bool skipDelivery = false;
-        if (!uidAllowed(channel.uid)) skipDelivery = true;
-        if (channel.uid != 0) {
-            auto it = primary.find(channel.uid);
-            skipDelivery = (it != primary.end() && it->second != c->first);
+        // 白名单优先，且不能被后面的 primary 判定覆盖掉（旧版会被覆盖成 false）
+        bool skipDelivery = !uidAllowed(channel.uid);
+        if (!skipDelivery) {
+            auto it = primaryStep.find(channel.uid);
+            if (it != primaryStep.end() && it->second != c->first) skipDelivery = true;
+        }
+        bool sendAccel = uidAllowed(channel.uid);
+        if (sendAccel) {
+            auto it = primaryAccel.find(channel.uid);
+            if (it != primaryAccel.end() && it->second != c->first) sendAccel = false;
         }
         if (!active) channel.pending.clear();
         else {
@@ -456,7 +490,7 @@ static std::string tick(bool active, double target, int64_t session, int64_t now
                 const bool stepApp = (overrideAccelAll || (channel.uid == 0) || stepUids.count(channel.uid) > 0)
                         && uidAllowed(channel.uid);
                 if (skipDelivery) stepHandle = -1;
-                if (!stepApp) accelCount = 0;
+                if (!stepApp || !sendAccel) accelCount = 0;
                 const int kSamples = 5;
                 size_t perStep = (stepHandle >= 0 ? 1 : 0) + accelCount * kSamples;
                 if (perStep > 0) {
@@ -524,7 +558,7 @@ static std::string tick(bool active, double target, int64_t session, int64_t now
             snprintf(item, sizeof(item), "%s{\"uid\":%u,\"h\":%zu,\"ht\":%d,\"hd\":%d,\"rk\":%d,\"sent\":%llu,\"sel\":%d,\"q\":%d}",
                      firstItem ? "" : ",", static_cast<unsigned>(ch.uid), ch.handles.size(), handleTypes, sampleHandle,
                      channelRank(ch), ch.sent,
-                     (ch.uid != 0 && primary.count(ch.uid) && primary[ch.uid] == ident) ? 1 : 0, queued);
+                     (primaryStep.count(ch.uid) && primaryStep[ch.uid] == ident) ? 1 : 0, queued);
             connsDetail += item;
             firstItem = false;
         }
